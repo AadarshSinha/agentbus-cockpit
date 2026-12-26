@@ -8,6 +8,13 @@ and a reviewer from another vendor checks the screen against it.
 works. The reviewer compares before and after pictures of every touched
 page, side by side.
 
+**A new form, or one redesigned,** starts from the person's real tasks.
+Write them down, walk them, and count steps and surprises. The person
+sees a mockup before any code. The reviewer walks the same tasks on the
+built form and counts again. What a choice reveals appears right below
+it, never above. Helper text shows on hover over the field's own
+label: no icon, and no line under each field.
+
 References are in `~/Sites/agentbus-framework/_references` (`ref/`
 below); the new ones are in `ref/frontend/`.
 
@@ -23,7 +30,8 @@ below); the new ones are in `ref/frontend/`.
    installed. Packages is the catalog of what can be.
    **A key is in Keys.** An integration's token too: its row names the
    integration. The integration's row in Library says what is wrong and
-   links there. It has no token field.
+   links there. It has no token field. One exception: a missing model key
+   can be pasted in the agent form, saved by the same code as in Keys.
    *Follows headlamp: every kind has its own list in one sidebar
    (`ref/frontend/headlamp/frontend/src/components/Sidebar/useSidebarItems.tsx:264-278`).*
 2. **One list, one row.** Every kind uses the same list and the same

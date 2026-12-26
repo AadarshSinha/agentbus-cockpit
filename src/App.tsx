@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { noteAttention } from './utils/tabAttention';
+import { composing } from './utils/composing';
 import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
 import { AgentsColumn, AgentsPage } from './components/AgentsColumn';
 import type { FootProps } from './components/ColumnFoot';
@@ -490,6 +491,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // is where a key is set). Undefined before the first read, null when the
   // service keeps none.
   const [secrets, setSecrets] = useState<SecretStatus[] | null | undefined>(undefined);
+  // Moves when the secrets must be read again.
+  const [secretsReads, setSecretsReads] = useState(0);
   // Reads the subscriptions again now, while the cockpit shows them.
   const readSubsRef = useRef<(() => void) | undefined>(undefined);
   // An agent's name for a screen: a saved agent's, else its harness's.
@@ -1361,10 +1364,10 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     };
   }, [dataSource, agentsDialog, agentsKey, page, agentsChanges]);
   // Read with the agents, so the secrets (each agent's key-set) are read at
-  // the same moment; and while an agent's form is open, which comes back from
-  // Models with a key that was set there.
+  // the same moment; when an agent's form opens, also on Packages; and after a key
+  // typed in it was saved or refused, so no older read undoes it.
   useEffect(() => {
-    if (!dataSource.listSecrets || (page !== 'cockpit' && page !== 'agents' && page !== 'map')) return;
+    if (!dataSource.listSecrets || (page !== 'cockpit' && page !== 'agents' && page !== 'map' && page !== 'packages')) return;
     let active = true;
     dataSource.listSecrets().then(
       (list) => active && setSecrets(list),
@@ -1373,7 +1376,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     return () => {
       active = false;
     };
-  }, [dataSource, agentsDialog, agentsKey, page, agentsChanges]);
+  }, [dataSource, agentsDialog, agentsKey, page, agentsChanges, secretsReads]);
   // The subscriptions, read with the agents; then when a subscription
   // agent's turn ends (the stream calls readSubsRef), for how much of its
   // plan is left, and once a minute in case no turn tells.
@@ -2139,7 +2142,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // step up a level.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || dialogOpenRef.current) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || composing(e) || dialogOpenRef.current) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.isContentEditable)) {
         t.blur();
@@ -2191,7 +2194,17 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       createAgent={(f) => dataSource.createAgent!(f)}
       updateAgent={(id, f) => dataSource.updateAgent!(id, f)}
       secrets={secrets}
-      onOpenModels={nav.models}
+      saveSecret={
+        secretsApi && {
+          put: secretsApi.put,
+          onSaved: (now) => {
+            setSecrets((l) => [...(l ?? []).filter((x) => x.name !== now.name), now]);
+            setSecretsReads((n) => n + 1);
+          },
+          onStale: () => setSecretsReads((n) => n + 1),
+        }
+      }
+      agents={savedAgents}
       loadModels={dataSource.getModels ? loadModels : undefined}
       loadPackages={dataSource.listAgentPackages ? loadPackages : undefined}
       readPackage={dataSource.getAgentPackage ? readPackage : undefined}

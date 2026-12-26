@@ -11,7 +11,7 @@ import { ApiTurn } from '../data/jobs';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { versionLabel } from '../utils/format';
 import { RunnerInfo, SavedAgent } from '../types';
-import { ev, factsOf, flush, jsonl, MachinesView, render } from './helpers';
+import { ev, factsOf, flush, jsonl, MachinesView, render, folderNames, openFolders } from './helpers';
 
 // The rows below are timed from now, and read as "3 min ago": the date stands
 // still from here on, so they read the same however slow the run.
@@ -142,6 +142,9 @@ describe('turns at once on each machine row', () => {
     expect(r.container.querySelector('[data-runner="run_a"] .form-error')!.textContent).toBe('1 to 64.');
     expect((r.container.querySelector('.rn-atonce-save') as HTMLButtonElement).disabled).toBe(true);
     await type(input, '12');
+    // The Enter that ends an input method's text is not a save.
+    await act(async () => void input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true })));
+    expect(set).not.toHaveBeenCalled();
     await click(r.container.querySelector('.rn-atonce-save'));
     await flush();
     expect(set).toHaveBeenCalledWith('run_a', 12);
@@ -265,8 +268,8 @@ describe('the picked machine', () => {
       />
     );
     await flush();
-    const picks = [...r.container.querySelectorAll('.nd-recent button')].map((b) => b.textContent);
-    expect(picks).toEqual(['app']);
+    await openFolders(r.container);
+    expect(folderNames()).toEqual(['app']);
     r.unmount();
   });
 
