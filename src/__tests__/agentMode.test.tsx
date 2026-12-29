@@ -43,9 +43,10 @@ describe('the agent dialog’s Mode', () => {
     await flush();
     expect(picked()).toBe('direct');
     expect([...document.querySelectorAll('.agent-form [data-mode]')].map((x) => x.textContent)).toEqual(['Direct', 'Copy']);
-    const field = document.querySelector('.agent-form [data-mode]')!.closest('.nd-field')!;
+    const field = document.querySelector('.agent-form [data-mode]')!.closest('.under')!;
     const help = 'Direct: its edits land in your folder. Copy: its edits land in a copy of your folder.';
-    expect(field.querySelector(':scope > span')!.getAttribute('title')).toBe(help);
+    expect([...field.querySelectorAll('[data-mode]')].map((x) => x.getAttribute('title'))).toEqual(['Its edits land in your folder.', 'Its edits land in a copy of your folder.']);
+    expect(field.querySelector(':scope > span')!.getAttribute('title')).toBeNull();
     expect(field.querySelector('[role="radiogroup"]')!.getAttribute('aria-description')).toBe(help);
     expect(field.querySelector('.nd-note')).toBeNull();
     r.unmount();
@@ -100,13 +101,15 @@ describe('the mode is saved', () => {
     r.unmount();
   });
 
-  it('an edit sends the saved mode on PUT', async () => {
-
+  it('an edit sends the mode on PUT only when it was changed', async () => {
     const updateAgent = vi.fn(async (_id: string, f: AgentFields) => ({ ...f, id: 'ag_b' }) as SavedAgent);
     const e = await dialog({ edit: AGENT, updateAgent });
     await flush();
     await submit();
-    expect(updateAgent).toHaveBeenCalledWith('ag_b', expect.objectContaining({ mode: 'copy' }));
+    expect(updateAgent.mock.calls[0][1]).not.toHaveProperty('mode');
+    await click(document.querySelector('.agent-form [data-mode="direct"]'));
+    await submit();
+    expect(updateAgent).toHaveBeenLastCalledWith('ag_b', expect.objectContaining({ mode: 'direct' }));
     e.unmount();
   });
 

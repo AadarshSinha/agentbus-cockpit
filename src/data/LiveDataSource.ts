@@ -2,8 +2,10 @@ import { readOutcome, WorkspaceOutcome } from './outcome';
 import { messageOf, MessageState, sentOf, STEER_API, takesSteer } from './steer';
 import { tellsLists, tellsMachines, Told } from './listEvents';
 import { ARCHIVE_KINDS, archiveRemoves } from './lifecycle';
+import { saysMachine } from './machines';
 import { sessionAgentBody, takesSessionAgent } from './sessionAgent';
-import { hasIntegrations, IntegrationsApi, integrationsApi } from './integrations';
+import { type AutomationsApi, automationsApi, hasAutomations } from './automations';
+import { type Ask, hasIntegrations, IntegrationsApi, integrationsApi } from './integrations';
 import { ApiKey, apiKeysOf, CostRow, KeyMade, KeyPolicy, KeyRequest, MadeKey, takesCosts, takesKeyPolicy } from './apiKeys';
 import { AgentCreate, AgentPackage, CatalogPackage, catalogOf, packageOf, packagesOf, PackageSummary } from './packages';
 import { opensOwnWorkspace, sessionStartBody } from './sessionStart';
@@ -157,6 +159,7 @@ function turnRow(t: ApiTurn, n: number): Turn {
     key: t.idempotency_key || undefined,
     folder: t.folder || undefined,
     folderRef: t.folder_ref || undefined,
+    machine: t.machine || undefined,
     origin: turnOrigin(t.origin),
     retry: t.origin?.kind === 'retry' || undefined,
     state: t.state,
@@ -645,7 +648,7 @@ export class LiveDataSource implements DataSource {
     return (await res.json()) as AppDef;
   }
 
-  async addApp(def: AppDef): Promise<AppDef> {
+  async addApp(def: AppDef | { from: { package: string } }): Promise<AppDef> {
     const res = await this.request(`${this.baseUrl}/api/v0/tools`, {
       method: 'POST',
       headers: { ...this.headers(), 'Content-Type': 'application/json' },
@@ -708,17 +711,24 @@ export class LiveDataSource implements DataSource {
   // have the routes in this form, by its OpenAPI description.
   async integrations(): Promise<IntegrationsApi | null> {
     const { openapi } = await this.describe();
-    if (!hasIntegrations(openapi)) return null;
-    return integrationsApi(async (method, path, body) => {
-      const res = await this.request(`${this.baseUrl}${path}`, {
-        method,
-        headers: body === undefined ? this.headers() : { ...this.headers(), 'Content-Type': 'application/json' },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-      if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
-      return res.status === 204 ? undefined : res.json();
-    });
+    return hasIntegrations(openapi) ? integrationsApi(this.ask) : null;
   }
+
+  // The automations (data/automations.ts); null when the service has none.
+  async automations(): Promise<AutomationsApi | null> {
+    const { openapi } = await this.describe();
+    return hasAutomations(openapi) ? automationsApi(this.ask) : null;
+  }
+
+  private ask: Ask = async (method, path, body) => {
+    const res = await this.request(`${this.baseUrl}${path}`, {
+      method,
+      headers: body === undefined ? this.headers() : { ...this.headers(), 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
+    return res.status === 204 ? undefined : res.json();
+  };
 
   // Whether keys hold lines that change, and whether costs are summed
   // (data/apiKeys.ts), by the description.
@@ -781,7 +791,7 @@ export class LiveDataSource implements DataSource {
     if (!res.ok) throw statusError(await apiError(res), res.status);
     const d = (await res.json()) as Partial<KeyMade>;
     return {
-      ends: { keys: apiKeysOf(d.ends), agents: d.ends?.agents ?? [], ons: d.ends?.ons ?? [] },
+      ends: { keys: apiKeysOf(d.ends), agents: d.ends?.agents ?? [], automations: d.ends?.automations, ons: d.ends?.ons ?? [] },
       goes_on: { turns: d.goes_on?.turns ?? [], ons: d.goes_on?.ons ?? [] },
     };
   }
@@ -1064,6 +1074,11 @@ export class LiveDataSource implements DataSource {
     if (req.model) tBody.model = req.model;
     if (key) tBody.idempotency_key = key;
     return this.post('/api/v0/turns', tBody);
+  }
+
+  // Whether a turn names its machine (data/machines.ts).
+  async saysMachine(): Promise<boolean> {
+    return saysMachine((await this.describe()).openapi);
   }
 
   // Whether POST /api/v0/sessions picks the workspace (data/sessionStart.ts).

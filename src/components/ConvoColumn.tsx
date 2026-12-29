@@ -10,7 +10,7 @@ import { clip, formatCost, formatTokens, stateLabel, turnStateClass } from '../u
 import { Cost } from './Cost';
 import { folderLabel, sessionFolderRef, useFolders } from '../data/folders';
 import { LiveLine } from './LiveLine';
-import { doingLook, kindOf, nodeTitle, SHELL_HARNESS, toneOf, TreeNode, turnsBelow } from '../data/tree';
+import { doingLook, kindOf, nodeTitle, sessionTitle, SHELL_HARNESS, toneOf, TreeNode, turnsBelow } from '../data/tree';
 import { sessionAgent } from '../data/sessionAgent';
 import { MODE_WORD, modeRefused } from '../data/agentMode';
 import { bangLine, commandEnded, turnCommand } from '../data/commands';
@@ -26,8 +26,11 @@ import { AGENTBUS, Notice as AgentBusNotice, noticeAgent, noticeOf, noticeTitle 
 import { commandResult, deliveredResult, isCommandResult, isReplyCard } from '../data/replies';
 import { ArchiveRead } from '../data/lifecycle';
 import { ArchivedNote } from './ArchivedNote';
+import { agentTip } from './AgentsDialog';
 import { ConfirmDialog } from './Dialog';
 import { KeyLinks, Notice } from './Notice';
+import { nameWords, stepTitle } from '../data/automations';
+import { RunLink } from './RunLink';
 import { NO_FOLDER, PRODUCT, SESSION, SESSIONS, STATE } from '../words';
 import { formatDuration, formatWhen } from '../utils/format';
 import { commandsAfter } from '../data/shell';
@@ -156,6 +159,8 @@ interface ConvoColumnProps {
   // What stands over the message box: the texts on offer.
   offers?: React.ReactNode;
   onDraftChange?: (sessionId: string, text: string) => void;
+  // Text that goes back in the box of a session that has left the screen.
+  onTextBack?: (sessionId: string, text: string) => void;
   // The sessions this session asked (ask_agent, review_turn, run_command)
   // that are still under way (data/tree.ts runningAsks): one level only. Each
   // is one line in Waiting on, above the message box, gone when its work
@@ -171,6 +176,8 @@ interface ConvoColumnProps {
   // files, and Review, which opens the apply preview in the right panel.
   // tooBig: the copy has too many files to track, so no count and no Review.
   applyBar?: { count: number; onReview: () => void; tooBig?: boolean } | null;
+  // Whether there is such work is still being read.
+  barLater?: boolean;
   // The session's "!" commands from before AgentBus 0.5, oldest first, shown
   // read-only between its turns. A "!" message now runs its line as a turn
   // of the shell agent in this session, shown as a command.
@@ -320,7 +327,8 @@ const OpenSessionLink: React.FC<{ session: string; onOpen: (id: string) => void;
 // The line above a turn's message when the person did not type it: a
 // delivered result names the agent that did the work, and is a link to the
 // session it ran in, which is off the sessions list; a retry says it is one;
-// an asked turn says so, and is a link back to the session that asked.
+// an asked turn says so, and is a link back to the session that asked. A turn a
+// step of an automation started, and the result of a run, link to that run.
 const OriginLine: React.FC<{ turn: Pick<Turn, 'origin' | 'retry'>; notice: AgentBusNotice | null; agents?: SavedAgent[]; onOpenSession?: (id: string) => void }> = ({
   turn,
   notice,
@@ -332,6 +340,10 @@ const OriginLine: React.FC<{ turn: Pick<Turn, 'origin' | 'retry'>; notice: Agent
   const label =
     o?.kind === 'asked' ? (
       'Asked by another agent'
+    ) : o?.automation ? (
+      <RunLink run={o.run}>
+        {stepTitle(o) ?? `Result of ${o.title ?? nameWords(o.automation)}, sent by ${PRODUCT}`}
+      </RunLink>
     ) : !o ? (
       sentWords(notice, 'Retry')
     ) : (
@@ -342,7 +354,7 @@ const OriginLine: React.FC<{ turn: Pick<Turn, 'origin' | 'retry'>; notice: Agent
     );
   return (
     <div className="m-origin">
-      {o?.session && onOpenSession ? (
+      {o?.session && !o.automation && onOpenSession ? (
         <OpenSessionLink session={o.session} onOpen={onOpenSession}>
           {label}
         </OpenSessionLink>
@@ -744,6 +756,7 @@ const TurnBlock = React.memo(function TurnBlock({
   // breaks between facts and between the parts of the agent's name,
   // never inside one.
   const head = turnHeadFacts(turnAgentName(turn, agents), model);
+  const ranBy = agents?.find((a) => a.id === (turn.agentId ?? turn.agent));
   // The running turn's Stop, the same control as a Waiting on row's. It is
   // never beside Send: a second click after a steer lands on Send's spot,
   // which can never stop the turn. A click on it does not open the turn.
@@ -754,7 +767,7 @@ const TurnBlock = React.memo(function TurnBlock({
   ) : null;
   const facts = [
     head.agent.length > 0 ? (
-      <i className="tb-agent">
+      <i className="tb-agent" title={ranBy && agentTip(ranBy)}>
         {head.agent.map((part, i) => (
           <React.Fragment key={i}>
             {i > 0 && <><span className="sep"> ·</span>{' '}</>}
@@ -763,7 +776,7 @@ const TurnBlock = React.memo(function TurnBlock({
         ))}
       </i>
     ) : null,
-    head.model ? <i className="tb-model">{head.model}</i> : null,
+    head.model ? <i className="tb-model" title="The model this turn ran on">{head.model}</i> : null,
     calls !== undefined ? <i className="tb-calls">{calls} {calls === 1 ? 'model call' : 'model calls'}</i> : null,
   ].filter((x): x is React.ReactElement => x !== null);
 
@@ -1014,6 +1027,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   again: keptAgain,
   offers,
   onDraftChange,
+  onTextBack,
   agents,
   agentStatus,
   defaultAgent,
@@ -1028,6 +1042,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   queuedTurns,
   onRename,
   applyBar,
+  barLater,
   commands,
   onBack,
   archived,
@@ -1055,6 +1070,9 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     onDraftChange?.(session.id, draft);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft, session.id]);
+  // The apply bar was not known when the session was drawn: its line is kept
+  // free, so the messages stay where they are when it comes.
+  const [keepBar] = useState(!!barLater);
   // The header's name is being edited.
   const [renaming, setRenaming] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -1601,6 +1619,12 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // starts. Cancel drops it; Edit then puts its text back in the box, to
   // send again as a new turn. A turn that started first is
   // not stopped: its message stays, and says so.
+  // The column has left the screen: what comes back goes to the session's box.
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => void (left.current = true);
+  }, []);
   const withdraw = async (p: Pending, how: 'cancel' | 'edit') => {
     if (!onCancelQueued || !p.turn || p.cancelling) return;
     if (how === 'edit' && p.promptLoading) return;
@@ -1620,6 +1644,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       else setPending((list) => list.filter((x) => x.key !== p.key));
       if (how === 'edit') {
         const text = editText(p);
+        if (left.current) return onTextBack?.(session.id, text);
         setDraft((d) => (d.trim() === '' ? text : `${d}\n${text}`));
         inputRef.current?.focus();
       }
@@ -1901,7 +1926,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             {/* The session's one agent, and for a thread another agent asked
                 for, a link to the thread that asked. */}
             {ownAgent !== '' && (
-              <span className="c-agent" data-agent={ownAgent}>
+              <span className="c-agent" data-agent={ownAgent} title={ownSaved && agentTip(ownSaved)}>
                 {agentStatus && ownSaved && agentStatus(ownSaved)}
                 <span className="c-agent-name">{agentNameOf(ownAgent, agents)}</span>
               </span>
@@ -1913,6 +1938,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                 {where.text}
               </span>
             )}
+            {stepTitle(session.origin) && <RunLink run={session.origin!.run}>{stepTitle(session.origin)}</RunLink>}
             {session.origin?.kind === 'asked' && session.origin.session && onOpenSession && crumbs.length === 0 && (
               <OpenSessionLink session={session.origin.session} onOpen={onOpenSession}>
                 Asked by another {SESSION}
@@ -2080,7 +2106,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             {(waits ?? []).map((n) => {
               const look = doingLook(n, now);
               const stop = turnsBelow(n);
-              const title = n.row.title || n.id;
+              const title = sessionTitle(n.row);
               // The kind pill names the session's agent on hover (Builder).
               const agentName = kindOf(n.row) === 'agent' ? nodeTitle(n.row, agents).name : undefined;
               return (
@@ -2098,7 +2124,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                       shortTitle(title)
                     )
                   }
-                  titleText={title}
+                  titleText={nodeTitle(n.row, agents).whole}
                   kindTitle={agentName}
                   word={look.word}
                   // How long its work has run; a queued or waiting one has none.
@@ -2135,7 +2161,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             </span>
             <span className="ab-text">{TOO_BIG}</span>
           </div>
-        ) : applyBar && applyBar.count > 0 && (
+        ) : applyBar && applyBar.count > 0 ? (
           <div className="apply-bar">
             <span className="ab-dot" aria-hidden="true">
               ●
@@ -2146,6 +2172,11 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             <Button kind="link" className="ab-review" onClick={applyBar.onReview}>
               Changes ▸
             </Button>
+          </div>
+        ) : keepBar && (
+          // As tall as the bar: its link is the tallest part.
+          <div className="apply-bar" aria-hidden="true" style={{ visibility: 'hidden' }}>
+            <span className="ab-review">&nbsp;</span>
           </div>
         )}
         {offers}

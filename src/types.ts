@@ -4,6 +4,7 @@ import type { FolderInfo } from './data/folders';
 import type { FolderListing } from './data/folderBrowse';
 import type { TurnState } from './data/turnState';
 import type { MessageState, Sent } from './data/steer';
+import type { AutomationsApi } from './data/automations';
 import type { IntegrationsApi, SavedFor } from './data/integrations';
 import type { ApiKey, CostRow, KeyMade, KeyPolicy, KeyRequest, MadeKey } from './data/apiKeys';
 import type { AgentCreate, AgentPackage, CatalogPackage, MadeFrom, PackageSummary } from './data/packages';
@@ -128,6 +129,8 @@ export interface Turn {
   // The reference of the person's folder (turn.started folder_ref): GET
   // /api/v0/folders gives its name. Absent in older records.
   folderRef?: string;
+  // The machine it ran or runs on (con_). Absent when not known, and in a file.
+  machine?: string;
   // From the turn's turn.started: who started it when the person did not.
   // kind result: AgentBus delivered the result of work this session asked
   // for, and the prompt is that result. kind asked: another session's turn
@@ -169,9 +172,9 @@ export interface Turn {
 
 // Who started a turn when the person did not (origin on GET /api/v0/turns).
 export interface TurnOrigin {
-  kind: 'asked' | 'result';
+  kind: 'asked' | 'result' | 'automation';
   // asked: the session and turn that asked. result: the session and turn the
-  // work ran in.
+  // work ran in. automation: those of the turn that started the run, if one did.
   session?: string;
   turn?: string;
   // result: the kind of the work's turn, turn or review, and the agent.
@@ -180,6 +183,13 @@ export interface TurnOrigin {
   // result: the id of the message the delivered work answers (the ask), from
   // origin.reply_to. Absent in records from before 0.6.14.
   replyTo?: string;
+  // automation: the step of a run that started the turn. result: the run whose
+  // result this is, with no step.
+  automation?: string;
+  run?: string;
+  step?: string;
+  // The automation's title, on turns and sessions. Events do not have it.
+  title?: string;
 }
 
 // One answer of a turn: the whole text of a reply that ended it, and when.
@@ -470,25 +480,29 @@ export interface AgentFields {
   // given. On PUT, absent keeps the stored one and "" clears it.
   description?: string;
   // Where its edits land: direct or copy (0.6.15, data/agentMode.ts).
-  // Always sent: POST /api/v0/agents requires it.
-  mode: WorkspaceMode;
+  // POST /api/v0/agents requires it. On PUT, absent keeps the stored one.
+  mode?: WorkspaceMode;
   // none: it asks to run with no box where its edits land in the folder. Its
-  // key decides, as each turn starts. '' on PUT takes the ask back; absent on
-  // POST, its turns run in the box.
-  box?: 'none' | '';
+  // key decides, as each turn starts. asker (0.7.6): in the box when whoever asks
+  // it is, and as none when they are not. '' on PUT takes the ask back, and
+  // absent keeps the stored one; absent on POST, its turns run in the box.
+  box?: AgentBox;
   // Whose setup its turns use (0.7.1, data/agentHome.ts): person, the
   // person's own (the default), or agent, a home of its own. Sent on POST
   // only: a PUT that changes it gets 400.
   home?: AgentHome;
 }
 
+export type AgentBox = 'none' | 'asker' | '';
+
 // An agent's home: the person's own setup, or the agent's own.
 export type AgentHome = 'person' | 'agent';
 
 // A saved agent, from GET /api/v0/agents. A turn names it by id.
 export interface SavedAgent extends Omit<AgentFields, 'mode'> {
-  // Absent on an agent saved before modes.
-  mode?: WorkspaceMode;
+  // Empty on an agent the upgrade to 0.7.6 made, and absent on one saved before
+  // modes: it works in its workspace's mode.
+  mode?: WorkspaceMode | '';
   id: string;
   created?: string;
   updated?: string;
@@ -1002,6 +1016,8 @@ export interface AppRun {
 export interface AppDef extends AppSummary {
   inputs: Record<string, unknown>;
   run: AppRun;
+  // The package it was made from. The list does not say it.
+  from?: MadeFrom;
 }
 
 // How a caller follows and stops a long read of a session's events.
@@ -1065,6 +1081,8 @@ export interface DataSource {
   // GET /api/v0/openapi.json: whether the service steers a message to a
   // running turn (data/steer.ts). Read once, beside the version.
   steers?(): Promise<boolean>;
+  // Whether a turn names its machine, from the same description.
+  saysMachine?(): Promise<boolean>;
   // Whether POST /api/v0/sessions takes the session's agent (data/sessionAgent.ts),
   // from the same OpenAPI description. App reads it once, beside steers.
   takesSessionAgent?(): Promise<boolean>;
@@ -1111,6 +1129,8 @@ export interface DataSource {
   removeSecret?(name: string, version: string): Promise<void>;
   // The integrations (data/integrations.ts); null on a service without them.
   integrations?(): Promise<IntegrationsApi | null>;
+  // The automations (data/automations.ts); null on a service without them.
+  automations?(): Promise<AutomationsApi | null>;
   // AgentBus's own keys and their lines (data/apiKeys.ts), for the API
   // keys page and an agent's page. takesKeyPolicy and takesCosts: whether the
   // service has them, from its OpenAPI description. createApiKey's reply holds
@@ -1128,11 +1148,11 @@ export interface DataSource {
   getSettings?(): Promise<{ created?: string }>;
   // The apps (tools) control serves, for the Apps page. The list carries facts
   // only; getApp reads one app's full definition (GET /api/v0/tools/{name}).
-  // addApp adds a custom app. Each rejects with the API's own words; a source
+  // addApp adds a custom app, or one from its package. Each rejects with the API's own words; a source
   // without these has no Apps page.
   listApps?(): Promise<AppSummary[]>;
   getApp?(name: string): Promise<AppDef>;
-  addApp?(def: AppDef): Promise<AppDef>;
+  addApp?(def: AppDef | { from: { package: string } }): Promise<AppDef>;
   // A source that can start and continue sessions has these. Each rejects with
   // an Error whose message is the API's own words. Starting resolves with the
   // session id and, from the live API, the new turn's id.

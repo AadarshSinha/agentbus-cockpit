@@ -9,7 +9,6 @@ import {
   FormLines,
   hasSwitches,
   isStale,
-  KeyMade,
   KeyNode,
   keyTree,
   MadeKey,
@@ -23,12 +22,14 @@ import {
   writtenPolicy,
   KEY_ID,
 } from '../data/apiKeys';
+import type { ListFeed } from '../data/listEvents';
 import { setLeaveGuard } from '../page';
 import { formatWhen } from '../utils/format';
 import type { FootProps } from './ColumnFoot';
 import { Cost } from './Cost';
 import { Button, FieldLabel, NewButton, SaveReset, Seg, Switch } from './Controls';
-import { ConfirmDialog, Dialog, DialogActions } from './Dialog';
+import { Dialog, DialogActions } from './Dialog';
+import { EndKeyDialog } from './KeyEnds';
 import { AgentIcon, CopyButton, KeyIcon, SignInIcon, Status } from './Icons';
 import { Facts, InfoPanel } from './InfoPanel';
 import { Loading, Notice, WithCode } from './Notice';
@@ -85,21 +86,22 @@ const WeekCost: React.FC<{ row?: CostRow }> = ({ row }) =>
 // LinesField is the one editor of a key's lines: their JSON, and under it what
 // they come to in words, or why they are no lines yet. The API keys page, the New
 // API key form and the agent form all type lines here; each saves them its way.
-// bare: the field around it has the label.
-export const LinesField: React.FC<{ text: string; onText: (text: string) => void; optional?: boolean; bare?: boolean; more?: string; disabled?: boolean }> = ({
+// bare: the field around it has the label. help: what lines are, on hover over
+// the label.
+export const LinesField: React.FC<{ text: string; onText: (text: string) => void; optional?: boolean; bare?: boolean; help?: string; disabled?: boolean }> = ({
   text,
   onText,
   optional,
   bare,
-  more,
+  help,
   disabled,
 }) => {
   const read = writtenPolicy(text);
   return (
     <label>
-      {!bare && <FieldLabel name="Its own lines" optional={optional} />}
-      <textarea name="lines" rows={7} aria-label={bare ? 'Its own lines' : undefined} value={text} onChange={(e) => onText(e.target.value)} spellCheck={false} disabled={disabled} />
-      <span className="nd-note">{'why' in read ? read.why : [...policyWords(read.policy), more].filter(Boolean).join(' ')}</span>
+      {!bare && <FieldLabel name="Its own lines" optional={optional} help={help} />}
+      <textarea name="lines" rows={7} aria-label={bare ? 'Its own lines' : undefined} aria-description={help} placeholder="Its lines, as JSON" value={text} onChange={(e) => onText(e.target.value)} spellCheck={false} disabled={disabled} />
+      <span className="nd-note">{'why' in read ? read.why : policyWords(read.policy).join(' ')}</span>
     </label>
   );
 };
@@ -203,6 +205,8 @@ export const notListed = (id: string) => `The key ${id} is not in the list: it w
 export const ApiKeysPage: React.FC<
   FootProps & {
     api: ApiKeysApi;
+    // Says when what ends with a key changed.
+    feed?: ListFeed;
     // Whether this service's keys hold lines: undefined until it says, and
     // false shows no list.
     offered?: boolean;
@@ -213,7 +217,7 @@ export const ApiKeysPage: React.FC<
     // Opens an agent on the Agents page, the one place it is removed.
     onOpenAgent?: (id: string) => void;
   }
-> = ({ api, offered, onOpenTurn, agents, drafts: held, onOpenAgent, ...foot }) => {
+> = ({ api, feed, offered, onOpenTurn, agents, drafts: held, onOpenAgent, ...foot }) => {
   const [own] = useState<LineDrafts>(() => new Map());
   const drafts = held ?? own;
   const [list, setList] = useState<ApiKey[] | null>(null);
@@ -349,7 +353,7 @@ export const ApiKeysPage: React.FC<
         }
       />
       {revoking && list && (
-        <RevokeDialog k={revoking} name={keyName(revoking, agents)} me={me} api={api} onOpenTurn={onOpenTurn} onDone={reload} onClose={() => setRevoking(null)} />
+        <RevokeDialog k={revoking} name={keyName(revoking, agents)} me={me} api={api} feed={feed} onOpenTurn={onOpenTurn} onDone={reload} onClose={() => setRevoking(null)} />
       )}
       {making && <NewKeyDialog api={api} onSent={reload} onClose={() => setMaking(false)} />}
     </>
@@ -401,94 +405,45 @@ const EndsWith: React.FC<{ agent: string; name?: string; onOpen?: (id: string) =
     <>With its agent, {name ?? agent}.</>
   );
 
-// Revoke asks once, after it has read what would end (GET /keys/{id}/made):
-// the keys and agents below it, from their next use, and apart from that the
-// turns that go on, each with a link to where Stop is.
-export const RevokeDialog: React.FC<{
+// Remove asks once, after it has said what ends with the key (EndKeyDialog).
+const RevokeDialog: React.FC<{
   k: ApiKey;
   // What the key is called on screen.
-  name?: string;
+  name: string;
   me: ApiKey | null;
   api: Pick<ApiKeysApi, 'made' | 'revoke'>;
+  feed?: ListFeed;
   onOpenTurn?: (session: string) => void;
   onDone: () => void;
   onClose: () => void;
-}> = ({ k, name, me, api, onOpenTurn, onDone, onClose }) => {
-  const [made, setMade] = useState<KeyMade | null>(null);
-  const [readError, setReadError] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    api.made(k.id).then(
-      (m) => live && setMade(m),
-      (e: Error) => live && setReadError(e.message),
-    );
-    return () => {
-      live = false;
-    };
-  }, [api, k.id]);
-  const keys = made?.ends.keys ?? [];
-  const agents = made?.ends.agents ?? [];
-  const turns = made?.goes_on.turns ?? [];
-  const line = (
-    <>
-      <p>
-        It stops working now, with every key below it.
-      </p>
-      <p>This cannot be undone: make a new key instead.</p>
-      {!made && !readError && <Loading />}
-      {readError && <Notice kind="error">{readError}</Notice>}
-      {made && (
-        <div className="kvs key-ends">
-          <span>Ends</span>
-          <span>
-            {keys.length + agents.length === 0
-              ? 'Nothing below it.'
-              : [...keys.map((x) => `key ${x.name}, ${x.id}`), ...agents.map((a) => `agent ${a.name}`)].join('; ')}
-            {made.ends.ons.length ? `; ${made.ends.ons.length} on${made.ends.ons.length === 1 ? '' : 's'}` : ''}
-          </span>
-          <span>Goes on</span>
-          <span className="key-goes-on">
-            {turns.length === 0
-              ? 'No turn it asked for is running or waiting.'
-              : turns.map((t, i) => (
-                  <React.Fragment key={t.id}>
-                    {i > 0 && '; '}
-                    {onOpenTurn ? (
-                      <Button kind="link" className="key-open-turn" onClick={() => onOpenTurn(t.session)}>
-                        {t.id}
-                      </Button>
-                    ) : (
-                      <code>{t.id}</code>
-                    )}{' '}
-                    ({t.state})
-                  </React.Fragment>
-                ))}
-            {turns.length > 0 && '. Open one to stop it.'}
-          </span>
-        </div>
-      )}
-    </>
-  );
-  return (
-    <ConfirmDialog
-      className="key-revoke-ask"
-      title={`Remove ${name ?? k.name}?`}
-      line={line}
-      warn={endsMe(k, me) ? <WithCode text={`This cockpit is signed in with ${me?.id === k.id ? 'this key' : 'a key below it'}. Removing it signs you out here. Run \`agentbus open\` for a new sign-in link.`} /> : undefined}
-      action="Remove"
-      busyAction="Removing…"
-      onConfirm={async () => {
-        try {
-          await api.revoke(k.id);
-        } finally {
-          // Read after a failure too: another may have revoked it first.
-          onDone();
-        }
-      }}
-      onClose={onClose}
-    />
-  );
-};
+}> = ({ k, name, me, api, feed, onOpenTurn, onDone, onClose }) => (
+  <EndKeyDialog
+    id={k.id}
+    made={api.made}
+    feed={feed}
+    onOpenTurn={onOpenTurn}
+    className="key-revoke-ask"
+    title={`Remove ${name}?`}
+    line={
+      <>
+        <p>It stops working now, with every key below it.</p>
+        <p>This cannot be undone: make a new key instead.</p>
+      </>
+    }
+    warn={endsMe(k, me) ? <WithCode text={`This cockpit is signed in with ${me?.id === k.id ? 'this key' : 'a key below it'}. Removing it signs you out here. Run \`agentbus open\` for a new sign-in link.`} /> : undefined}
+    action="Remove"
+    busyAction="Removing…"
+    onConfirm={async () => {
+      try {
+        await api.revoke(k.id);
+      } finally {
+        // Read after a failure too: another may have revoked it first.
+        onDone();
+      }
+    }}
+    onClose={onClose}
+  />
+);
 
 // How long a make may go unanswered before the person may leave it.
 const SLOW_MS = 15_000;
@@ -614,7 +569,7 @@ export const NewKeyDialog: React.FC<{ api: ApiKeysApi; onSent: () => void; onClo
     <Dialog title="New API key" onClose={leave} busy={waiting} onSubmit={submit} className="agent-form key-new">
       <label>
         <FieldLabel name="Name" />
-        <input type="text" name="key-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="deploy script" maxLength={64} autoComplete="off" autoFocus disabled={busy} />
+        <input type="text" name="key-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="What uses it, such as a deploy script" maxLength={64} autoComplete="off" autoFocus disabled={busy} />
       </label>
       <div className="nd-field key-inherits">
         <FieldLabel name="It inherits" />
@@ -627,10 +582,10 @@ export const NewKeyDialog: React.FC<{ api: ApiKeysApi; onSent: () => void; onClo
         )}
       </div>
       {withLines ? (
-        <LinesField text={text} onText={setText} optional more="Lines only take away: allow keeps only what it names, an empty allow keeps nothing, and forbid wins." disabled={busy} />
+        <LinesField text={text} onText={setText} optional help="Lines only take away: allow keeps only what it names, an empty allow keeps nothing, and forbid wins." disabled={busy} />
       ) : (
         <div className="nd-field">
-          <Button kind="link" className="key-add-lines" onClick={() => setWithLines(true)} disabled={busy}>
+          <Button kind="link" className="key-add-lines" title="Lines take away some of what it inherits." onClick={() => setWithLines(true)} disabled={busy}>
             Add lines
           </Button>
         </div>
@@ -743,7 +698,7 @@ export const AgentKey: React.FC<{
   const policy = 'policy' in lines ? lines.policy : null;
   const switches = hasSwitches(policy ?? lines.under);
   const also = policy ? alsoMayNot(policy) : '';
-  const help = `What its key allows, in AgentBus and through integrations. Never more than ${at.above ? `${at.above}, ` : ''}the key above it. Lines shows the same as JSON.`;
+  const help = `What its key allows, in AgentBus and through integrations. Never more than ${at.above ? `${at.above}, ` : ''}the key above it.`;
   return (
     <div className="nd-field agent-key">
       <div className="ad-role-row">
@@ -756,8 +711,8 @@ export const AgentKey: React.FC<{
             dataKey="view"
             value={view}
             options={[
-              { value: 'switches', label: 'Switches' },
-              { value: 'lines', label: 'Lines' },
+              { value: 'switches', label: 'Switches', title: 'One switch for each thing it may do.' },
+              { value: 'lines', label: 'Lines', title: 'The same as JSON.' },
             ]}
             onChange={setView}
           />
@@ -790,6 +745,7 @@ export const AgentKey: React.FC<{
       ) : (
         <LinesField
           bare
+          help={help}
           text={lines.text}
           onText={(text) => {
             // The text stays while typed in, whatever it comes to.

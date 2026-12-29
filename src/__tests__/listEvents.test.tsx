@@ -570,7 +570,7 @@ describe('the table', () => {
   });
 
   it('turn.taken changes the turns, the sent messages and the busy counts, and no control needs to name it', () => {
-    expect(listsOf({ kind: 'turn.taken' } as CockpitEvent)).toEqual(['turns', 'sent', 'busy']);
+    expect(listsOf({ kind: 'turn.taken' } as CockpitEvent)).toEqual(['turns', 'sent', 'busy', 'ends']);
     expect(tellsLists(describing([...OLD_KINDS, ...NEW_KINDS]))).toBe(true);
     expect(tellsLists(describing([...OLD_KINDS, 'turn.taken']))).toBe(false);
     expect(tellsMachines(describing([...OLD_KINDS, ...NEW_KINDS]))).toBe(true);
@@ -807,7 +807,7 @@ describe('the AgentBus card on a page that holds no stream', () => {
   }
 
   it.each([
-    ['/apps', NEW_KINDS],
+    ['/tools', NEW_KINDS],
     ['/models', NEW_KINDS],
     ['/machines', [] as string[]],
   ])('%s shows the address, not disconnected', async (path, kinds) => {
@@ -820,7 +820,7 @@ describe('the AgentBus card on a page that holds no stream', () => {
     expect(address(r)).toBe(BASE);
   });
 
-  it('a drop on Agents is said there, and not on Apps, which lets the stream go', async () => {
+  it('a drop on Agents is said there, and not on Tools, which lets the stream go', async () => {
     const r = await openAt('/agents');
     expect(svc.streams.size).toBe(1);
     expect(down(r)).toBeNull();
@@ -829,11 +829,11 @@ describe('the AgentBus card on a page that holds no stream', () => {
     await pass(1000);
     expect(down(r)?.textContent).toBe('Disconnected · reconnecting…');
     await act(async () => {
-      window.history.pushState(null, '', '/apps');
+      window.history.pushState(null, '', '/tools');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
     await flush();
-    expect(window.location.pathname).toBe('/apps');
+    expect(window.location.pathname).toBe('/tools');
     expect(down(r)).toBeNull();
     expect(address(r)).toBe(BASE);
   });
