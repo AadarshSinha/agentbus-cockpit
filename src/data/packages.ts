@@ -10,8 +10,7 @@ import { AgentFields } from '../types';
 
 // How to meet a need, and whether it is met now, in the service's words. how
 // is the long text agents read; short is one line for a person, and url where
-// the step happens, when that is outside AgentBus. Both are absent on an
-// older service.
+// the step happens, when that is outside AgentBus. A package may have neither.
 interface HowTo {
   how: string;
   short?: string;
@@ -120,7 +119,7 @@ export type AgentFromPackage = Partial<AgentFields> & {
 };
 
 // policy is the whole of its key's lines. Absent, the service gives the
-// package's, or a Copy agent's two.
+// package's.
 export type AgentCreate = (AgentFields | AgentFromPackage) & { policy?: KeyPolicy };
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
@@ -220,7 +219,8 @@ const SPEC_FIELDS = ['name', 'description', 'harness', 'access', 'model', 'mode'
 
 // The create body. `fields` is what the form holds now. A field the package
 // fixes is sent only when the form differs from it; a field the package
-// leaves out is sent when the form holds one. A field the package fills
+// leaves out is sent when the form holds one. The mode is sent always: a
+// create names it. A field the package fills
 // from an input goes in `with` under that input's name, so control checks
 // it against the input's enum. Any other field the form sends (key_env,
 // and fields of later releases) passes through as it is.
@@ -243,7 +243,7 @@ export function fromPackageBody(p: AgentPackage, fields: AgentFields): AgentFrom
     }
     // The form sends trimmed text; a role from YAML ends in a newline.
     const fixed = p.spec[k]?.trim();
-    if (fixed === undefined ? now === '' : now === fixed) continue;
+    if ((k !== 'mode' || !now) && (fixed === undefined ? now === '' : now === fixed)) continue;
     out[k] = now;
   }
   if (Object.keys(inputs).length) body.with = inputs;

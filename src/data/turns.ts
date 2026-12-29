@@ -173,6 +173,23 @@ export function pairToolCalls(calls: CockpitEvent[], sessionEvents: CockpitEvent
   return pairs;
 }
 
+// What was refused of one tool call in the box, from the turn's wall.refused
+// events that name it by tool_id. possible: only the system's words were seen.
+// paths: each refused path once, none when none is known.
+export interface CallRefusal {
+  possible: boolean;
+  paths: string[];
+}
+
+// A refusal with no tool_id, or one that is expected, is no call's: it shows
+// only as its own row in the Events tab.
+export function callRefusal(call: CockpitEvent, events: CockpitEvent[]): CallRefusal | undefined {
+  if (!call.tool_id) return undefined;
+  const of = events.flatMap((e) => (e.kind === 'wall.refused' && e.tool_id === call.tool_id && e.refused && !e.refused.expected ? [e.refused] : []));
+  if (of.length === 0) return undefined;
+  return { possible: of.every((r) => r.unconfirmed), paths: [...new Set(of.flatMap((r) => (r.path ? [r.path] : [])))] };
+}
+
 // One turn's events, oldest first, with its calls paired and its prompt and
 // final answer read out. The same for the live and the replay source.
 export function turnDetail(rawEvents: CockpitEvent[]): TurnDetail {
@@ -380,6 +397,9 @@ export function summarizeSession(
   const firstNaming = events.find((e) => NAMING_KINDS.has(e.kind) && typeof e.agent === 'string' && e.agent);
   const firstAgent = (firstNaming?.agent as string) || undefined;
   const firstAgentId = (firstNaming?.agent_id as string) || undefined;
+  // A file has no service to name the session's own agent. Its session.agent
+  // does; one from before that event has the agent its first turn named.
+  const ownId = (events.find((e) => e.kind === 'session.agent')?.agent_id as string) || firstAgentId;
   let folder = (named?.folder as string) || '';
   if (!folder) folder = guessFolder(events);
 
@@ -413,6 +433,7 @@ export function summarizeSession(
   return {
     id: sessionId,
     agent,
+    ...(ownId ? { agent_id: ownId } : {}),
     first_agent: firstAgent,
     ...(firstAgentId ? { first_agent_id: firstAgentId } : {}),
     ...(origin ? { origin } : {}),
@@ -528,7 +549,7 @@ export function callFailed(reply?: CockpitEvent): boolean {
 }
 
 // What a loaded turn says about how it continued, and what went wrong in it.
-// Every field is read defensively: an older service leaves them out, and
+// Every field is read defensively: an older record leaves them out, and
 // `recovered_from` is a failed turn's id and `recovered_reason` its reason.
 export interface TurnNotes {
   // From turn.started: how the session's earlier turns reached this one.

@@ -18,19 +18,21 @@ export const AGENT_HELP = {
   access: "How it reaches its model: the tool's own subscription, or a key that is billed by use.",
   model: 'Pick one, or type a model id. Left empty, the harness uses its own default.',
   modelOf: 'Harness default leaves the choice to the harness.',
-  mode: 'Direct: its edits land in your folder. Copy: its edits land in a copy of your folder.',
-  modes: { direct: 'Its edits land in your folder.', copy: 'Its edits land in a copy of your folder.' },
-  modeFollows: "Its edits land where its workspace's do: in your folder, or in a copy of it.",
   box: 'The box keeps its commands inside your folder. Turn this off only when a tool it needs cannot run in the box.',
   boxes: {
     '': 'The box keeps its commands inside the folder it works in.',
-    none: 'Outside a copy, its commands can write beyond your folder.',
-    asker: 'Outside a copy, it has the box only when the agent that asks it has one.',
+    none: 'Its commands can write beyond your folder.',
+    asker: 'It has the box only when the agent that asks it has one.',
   },
   home: 'Whose setup its turns use: yours, or a home of its own with its own sign-in. It is set when the agent is made and cannot change after.',
   homes: { person: 'Its turns use your setup and your sign-in.', agent: 'Its turns use a home of its own, with its own sign-in.' },
   homeFixed: 'It is set when the agent is made and cannot change after.',
 } as const;
+
+// Where a Direct agent works.
+export const IN_FOLDER = 'It works in the folder itself, so its edits land there at once.';
+// With its box off, an agent in the folder itself has none.
+export const NO_BOX = 'With no box, its commands can write outside your folder.';
 
 // One name for a list of turns: the API's "session". Never "conversation" or
 // "chat" on screen.
@@ -117,4 +119,7 @@ export const TOOL_STATE = {
   failed: 'failed',
   running: 'running',
   none: 'no result',
+  // Beside the state, on a call the box refused something of.
+  refused: 'refused',
+  maybeRefused: 'possibly refused',
 } as const;

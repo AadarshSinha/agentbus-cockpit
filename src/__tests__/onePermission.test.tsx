@@ -9,8 +9,8 @@ import { App } from '../App';
 import { KeyLinks, Notice, OpenKey } from '../components/Notice';
 import { ApiKey } from '../data/apiKeys';
 import { LiveDataSource } from '../data/LiveDataSource';
-import { modeOf, SavedAgent, SecretStatus } from '../types';
-import { click as press, flushTurns, render, unmountAll } from './helpers';
+import { SavedAgent, SecretStatus } from '../types';
+import { choose, click as press, flushTurns, render, unmountAll } from './helpers';
 
 const BASE = 'http://cockpit.test';
 const ROOT: ApiKey = { id: 'key_00000000000000aa', name: 'first key', policy: {}, version: 1, inherits: [] };
@@ -18,9 +18,6 @@ const CI: ApiKey = { id: 'key_00000000000000bb', name: 'ci', policy: {}, version
 const OWN: ApiKey = { id: 'key_00000000000000dd', name: 'agent a_b', policy: {}, version: 1, made_by: ROOT.id, inherits: [ROOT.id], agent: 'a_b' };
 const BUILDER: SavedAgent = { id: 'a_b', name: 'Builder', harness: 'claude', access: 'subscription', mode: 'direct', key_id: OWN.id };
 const COPY_LINES = { forbid: [{ action: 'permissions' }, { action: 'applyWorkspace' }] };
-const KEYED = {
-  paths: { '/api/v0/keys/me': { get: {} }, '/api/v0/keys/{id}': { patch: {} }, '/api/v0/keys/{id}/made': { get: {} } },
-};
 
 const json = (body: unknown, status = 200) => new Response(status === 204 ? null : JSON.stringify(body), { status });
 type Body = Record<string, unknown>;
@@ -35,8 +32,6 @@ function service(on: (call: string, body?: Body) => Response | Promise<Response>
     const own = await on(call, body);
     if (own) return own;
     switch (call) {
-      case 'GET /openapi.json':
-        return json(KEYED);
       case 'GET /version':
         return json({ version: 'dev' });
       case 'GET /sessions':
@@ -108,10 +103,12 @@ afterEach(() => {
 
 describe("what a save did to an agent's key", () => {
   it('a new Copy agent is sent with no policy, and the lines its key got are shown, with a link to it', async () => {
-    const s = service();
+    const pkg = { kind: 'agent', package: 'worker', title: 'Worker', version: 1, spec: { name: 'Worker', harness: 'claude', access: 'subscription', mode: 'copy' } };
+    const s = service((call) => (call === 'GET /packages' ? json({ packages: [pkg] }) : call === 'GET /packages/agent/worker' ? json(pkg) : undefined));
     const c = await open('/agents');
     await click(c.querySelector('.add-agent'));
-    await click(c.querySelector('[data-mode="copy"]'));
+    await choose(c, 'from', 'package:worker');
+    await flushTurns();
     await submit(c);
     const body = sent(s, 'POST /agents')[0].body!;
     expect(body.mode).toBe('copy');
@@ -131,19 +128,11 @@ describe("what a save did to an agent's key", () => {
     expect(c.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it("an edit of the mode shows the service's warnings", async () => {
-    const words = 'mode: the agent works in a copy now, so its key forbids permissions and applyWorkspace from its next turn';
-    let key = OWN;
-    service((call, body) => {
-      if (call === 'GET /keys') return json({ keys: [ROOT, CI, key] });
-      if (call !== 'PUT /agents/a_b') return undefined;
-      // The service adds Copy's lines as it saves the mode.
-      key = { ...OWN, version: 2, policy: COPY_LINES };
-      return json({ ...BUILDER, ...body, warnings: [words] });
-    });
+  it("an edit shows the service's warnings", async () => {
+    const words = 'box: its key does not allow none, so its turns will end failed';
+    service((call, body) => (call === 'PUT /agents/a_b' ? json({ ...BUILDER, ...body, warnings: [words] }) : undefined));
     const c = await open('/agents');
     await click(c.querySelector('[data-agent="a_b"] .act-edit'));
-    await click(c.querySelector('[data-mode="copy"]'));
     await submit(c);
     expect(c.querySelector('.agent-saved .form-warn')!.textContent).toBe(words);
     await click(c.querySelector('.saved-done'));
@@ -186,10 +175,10 @@ describe('running with no box', () => {
   });
 
   it('is not offered in a copy, where the box stays', async () => {
-    service();
+    service().agents = [{ ...BUILDER, mode: 'copy' }];
     const c = await open('/agents');
-    await click(c.querySelector('.add-agent'));
-    await click(c.querySelector('[data-mode="copy"]'));
+    await click(c.querySelector('[data-agent="a_b"] .act-edit'));
+    expect(c.querySelector('.ad-setup')).not.toBeNull();
     expect(box(c)).toBeNull();
   });
 });
@@ -230,16 +219,16 @@ describe('a refusal', () => {
 });
 
 describe('an old record that names what is gone', () => {
-  it('shows a Sandbox session as Copy, one held for a person as working, and opens it', async () => {
+  it('opens a Copy session whose turn was held for a person', async () => {
     const at = '2026-12-01T10:00:00Z';
-    const row = { id: 's_old', title: 'old one', agent: 'claude', client: 'claude', mode: 'sandbox', sandbox: true, state: 'waiting-for-approval', started: at, last: at, open: false, turns: 1, usage: { input_tokens: 0, output_tokens: 0 } };
+    const row = { id: 's_old', title: 'old one', agent: 'claude', client: 'claude', mode: 'copy', sandbox: true, state: 'working', started: at, last: at, open: false, turns: 1, usage: { input_tokens: 0, output_tokens: 0 } };
     const events = [
       { id: 'e1', seq: 1, kind: 'turn.started', time: at, session: 's_old', turn: 't_1', text: 'hi', agent: 'claude' },
       { id: 'e2', seq: 2, kind: 'approval.requested', time: at, session: 's_old', turn: 't_1', approval: 'ap_1', commands: ['git push'], rules: ['git push'] },
     ];
     service((call) => {
       if (call === 'GET /sessions') return json({ store: 'st', seq: 2, sessions: [row] });
-      if (call === 'GET /turns') return json({ store: 'st', seq: 2, turns: [{ id: 't_1', session: 's_old', number: 1, agent: 'claude', folder: '/w', state: 'waiting-for-approval', started: at, started_seq: 1 }], next_before: null });
+      if (call === 'GET /turns') return json({ store: 'st', seq: 2, turns: [{ id: 't_1', session: 's_old', number: 1, agent: 'claude', folder: '/w', state: 'working', started: at, started_seq: 1 }], next_before: null });
       if (call === 'GET /sessions/s_old/events') return json({ store: 'st', events, next_after: null });
       return undefined;
     });
@@ -248,7 +237,6 @@ describe('an old record that names what is gone', () => {
     expect(c.querySelector('[data-session="s_old"] .s-icons .live')!.getAttribute('title')).toBe('working');
     expect(c.querySelector('.c-where')!.textContent).toBe('Copy');
     expect(c.textContent).not.toMatch(/waiting for approval|Sandbox/);
-    expect(modeOf({ mode: 'sandbox' })).toBe('copy');
   });
 });
 
@@ -362,21 +350,10 @@ describe('nothing typed is lost', () => {
 });
 
 describe('an agent added from a package', () => {
-  const PACKS = {
-    paths: { ...KEYED.paths, '/api/v0/integrations': { get: {}, post: {} }, '/api/v0/integrations/{id}': { get: {}, delete: {} } },
-    components: {
-      schemas: {
-        IntegrationView: { properties: { name: {}, ready: {}, why: {} } },
-        IntegrationRequest: { properties: { from: {} } },
-        PackageFacts: { properties: { package: {}, needs: {} } },
-      },
-    },
-  };
   const PACKED = { kind: 'agent', package: 'builder', title: 'Builder', summary: 'Builds.', version: 1, source: 'builtin', needs: {} };
 
   it('shows the lines its key got on the Packages page, where the add leaves you', async () => {
     service((call) => {
-      if (call === 'GET /openapi.json') return json(PACKS);
       if (call === 'GET /packages') return json({ packages: [PACKED] });
       if (call === 'GET /integrations') return json({ integrations: [] });
       if (call === 'POST /agents') return json({ ...BUILDER, id: 'a_new', mode: 'copy', policy: COPY_LINES }, 201);
@@ -392,7 +369,6 @@ describe('an agent added from a package', () => {
   it('shows the lines its key got though its page was left before the answer, and moves nobody', async () => {
     let answer: (r: Response) => void = () => undefined;
     service((call) => {
-      if (call === 'GET /openapi.json') return json(PACKS);
       if (call === 'GET /packages') return json({ packages: [PACKED] });
       if (call === 'GET /integrations') return json({ integrations: [] });
       if (call === 'POST /agents') return new Promise<Response>((r) => (answer = r));
